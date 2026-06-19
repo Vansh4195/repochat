@@ -6,6 +6,7 @@
   <title>RepoChat — chat with any GitHub repo</title>
   <meta name="description" content="Chat with any public GitHub repository. Client-side, bring-your-own-key." />
   <link rel="preconnect" href="https://api.anthropic.com" />
+  <link rel="preconnect" href="https://generativelanguage.googleapis.com" />
   <link rel="preconnect" href="https://api.github.com" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -47,12 +48,34 @@
           <summary>API keys &amp; options</summary>
           <div class="advanced-body">
             <label class="field">
+              <span class="field-label">Provider</span>
+              <select id="provider-select">
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="gemini">Gemini (free)</option>
+              </select>
+              <span class="field-hint">
+                Gemini is free on the AI Studio tier. Get a key at aistudio.google.com.
+              </span>
+            </label>
+
+            <label id="anthropic-field" class="field">
               <span class="field-label">
                 Anthropic API key <span class="req">required to chat</span>
               </span>
               <input id="anthropic-input" type="password" placeholder="sk-ant-..." spellcheck="false" />
               <span class="field-hint">
                 Stored only in your browser (localStorage). Sent directly to api.anthropic.com.
+              </span>
+            </label>
+
+            <label id="gemini-field" class="field" hidden>
+              <span class="field-label">
+                Gemini API key <span class="req">required to chat</span>
+              </span>
+              <input id="gemini-input" type="password" placeholder="AIza..." spellcheck="false" />
+              <span class="field-hint">
+                Free key from aistudio.google.com. Stored only in your browser; sent directly to
+                generativelanguage.googleapis.com.
               </span>
             </label>
 
@@ -70,9 +93,14 @@
             <label class="field">
               <span class="field-label">Model</span>
               <select id="model-select">
-                <option value="claude-opus-4-8">Claude Opus 4.8 (most capable)</option>
-                <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (faster)</option>
-                <option value="claude-haiku-4-5">Claude Haiku 4.5 (cheapest)</option>
+                <optgroup label="Anthropic" data-provider="anthropic">
+                  <option value="claude-opus-4-8">Claude Opus 4.8 (most capable)</option>
+                  <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (faster)</option>
+                  <option value="claude-haiku-4-5">Claude Haiku 4.5 (cheapest)</option>
+                </optgroup>
+                <optgroup label="Gemini" data-provider="gemini">
+                  <option value="gemini-2.0-flash">Gemini 2.0 Flash (free)</option>
+                </optgroup>
               </select>
             </label>
           </div>
@@ -134,8 +162,24 @@
     <form method="dialog" class="dialog-body">
       <h2>Settings</h2>
       <label class="field">
+        <span class="field-label">Provider</span>
+        <select id="settings-provider">
+          <option value="anthropic">Anthropic (Claude)</option>
+          <option value="gemini">Gemini (free)</option>
+        </select>
+      </label>
+      <label id="settings-anthropic-field" class="field">
         <span class="field-label">Anthropic API key</span>
         <input id="settings-anthropic" type="password" placeholder="sk-ant-..." spellcheck="false" />
+      </label>
+      <label id="settings-gemini-field" class="field" hidden>
+        <span class="field-label">Gemini API key <span class="opt">free</span></span>
+        <input id="settings-gemini" type="password" placeholder="AIza..." spellcheck="false" />
+        <span class="field-hint">
+          Free key from aistudio.google.com. Best for the test harness; works in-browser too
+          (the endpoint sends permissive CORS headers, but may be CORS-limited in some browsers —
+          the Node test in tests/e2e.mjs is the reliable free path).
+        </span>
       </label>
       <label class="field">
         <span class="field-label">GitHub token <span class="opt">optional</span></span>
@@ -144,9 +188,14 @@
       <label class="field">
         <span class="field-label">Model</span>
         <select id="settings-model">
-          <option value="claude-opus-4-8">Claude Opus 4.8 (most capable)</option>
-          <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (faster)</option>
-          <option value="claude-haiku-4-5">Claude Haiku 4.5 (cheapest)</option>
+          <optgroup label="Anthropic" data-provider="anthropic">
+            <option value="claude-opus-4-8">Claude Opus 4.8 (most capable)</option>
+            <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (faster)</option>
+            <option value="claude-haiku-4-5">Claude Haiku 4.5 (cheapest)</option>
+          </optgroup>
+          <optgroup label="Gemini" data-provider="gemini">
+            <option value="gemini-2.0-flash">Gemini 2.0 Flash (free)</option>
+          </optgroup>
         </select>
       </label>
       <p class="dialog-note">

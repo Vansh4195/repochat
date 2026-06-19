@@ -1,15 +1,62 @@
 // app.js — wires the UI to the GitHub indexer and the Anthropic chat stream.
 
 import { parseRepo, buildIndex, GitHubError } from "./github.js";
-import { streamChat, AnthropicError } from "./anthropic.js";
+import { streamChat as anthropicStreamChat, AnthropicError } from "./anthropic.js";
+import { streamChat as geminiStreamChat, GeminiError } from "./gemini.js";
 import { renderMarkdown } from "./markdown.js";
 
 const LS = {
   anthropic: "repochat.anthropicKey",
+  gemini: "repochat.geminiKey",
   github: "repochat.githubToken",
   model: "repochat.model",
+  provider: "repochat.provider",
 };
-const DEFAULT_MODEL = "claude-opus-4-8";
+
+// Provider registry. Each provider knows its key storage slot, its stream
+// function, the default model, and the error type that carries a friendly
+// message. Anthropic is the default; "Gemini (free)" uses Google's
+// OpenAI-compatible endpoint and is free on the AI Studio tier.
+const PROVIDERS = {
+  anthropic: {
+    label: "Anthropic",
+    keySlot: LS.anthropic,
+    streamChat: anthropicStreamChat,
+    ErrorType: AnthropicError,
+    defaultModel: "claude-opus-4-8",
+    noKeyMessage:
+      "**No Anthropic API key set.** Open **Settings** (top right) and paste your key to start chatting.",
+  },
+  gemini: {
+    label: "Gemini (free)",
+    keySlot: LS.gemini,
+    streamChat: geminiStreamChat,
+    ErrorType: GeminiError,
+    defaultModel: "gemini-2.0-flash",
+    noKeyMessage:
+      "**No Gemini API key set.** Open **Settings** (top right) and paste a free key from " +
+      "[aistudio.google.com](https://aistudio.google.com/apikey) to start chatting.",
+  },
+};
+const DEFAULT_PROVIDER = "anthropic";
+
+// Which models each provider offers. Source of truth for the model <select>s.
+const MODEL_OPTIONS = {
+  anthropic: [
+    { value: "claude-opus-4-8", label: "Claude Opus 4.8 (most capable)" },
+    { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (faster)" },
+    { value: "claude-haiku-4-5", label: "Claude Haiku 4.5 (cheapest)" },
+  ],
+  gemini: [
+    { value: "gemini-2.0-flash", label: "Gemini 2.0 Flash (free)" },
+  ],
+};
+
+const getProviderId = () => {
+  const p = getKey(LS.provider);
+  return PROVIDERS[p] ? p : DEFAULT_PROVIDER;
+};
+const getProvider = () => PROVIDERS[getProviderId()];
 
 // ---- app state ----
 const state = {
@@ -27,7 +74,11 @@ const el = {
   chatView: $("chat-view"),
   loadForm: $("load-form"),
   repoInput: $("repo-input"),
+  providerSelect: $("provider-select"),
   anthropicInput: $("anthropic-input"),
+  geminiInput: $("gemini-input"),
+  geminiField: $("gemini-field"),
+  anthropicField: $("anthropic-field"),
   githubInput: $("github-input"),
   modelSelect: $("model-select"),
   loadBtn: $("load-btn"),
@@ -50,7 +101,11 @@ const el = {
   // settings
   settingsBtn: $("settings-btn"),
   settingsDialog: $("settings-dialog"),
+  settingsProvider: $("settings-provider"),
   settingsAnthropic: $("settings-anthropic"),
+  settingsGemini: $("settings-gemini"),
+  settingsAnthropicField: $("settings-anthropic-field"),
+  settingsGeminiField: $("settings-gemini-field"),
   settingsGithub: $("settings-github"),
   settingsModel: $("settings-model"),
   settingsSave: $("settings-save"),
@@ -60,12 +115,49 @@ const el = {
 // ---- key storage helpers ----
 const getKey = (k) => localStorage.getItem(k) || "";
 const setKey = (k, v) => { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); };
-const getModel = () => getKey(LS.model) || DEFAULT_MODEL;
+
+// The stored model may belong to a different provider (e.g. a Claude id while
+// the active provider is Gemini). Only honour it if it's valid for the current
+// provider; otherwise fall back to that provider's default model.
+function getModel() {
+  const provider = getProvider();
+  const stored = getKey(LS.model);
+  if (stored && modelsForProvider(getProviderId()).includes(stored)) return stored;
+  return provider.defaultModel;
+}
+
+function modelsForProvider(providerId) {
+  return MODEL_OPTIONS[providerId].map((o) => o.value);
+}
+
+// Toggle which <optgroup> in a model <select> is enabled/visible, and select a
+// valid model for the active provider.
+function syncModelSelect(selectEl, providerId) {
+  const valid = modelsForProvider(providerId);
+  selectEl.querySelectorAll("optgroup").forEach((g) => {
+    const on = g.dataset.provider === providerId;
+    g.hidden = !on;
+    g.disabled = !on;
+    g.querySelectorAll("option").forEach((o) => { o.hidden = !on; o.disabled = !on; });
+  });
+  const stored = getKey(LS.model);
+  selectEl.value = valid.includes(stored) ? stored : PROVIDERS[providerId].defaultModel;
+}
+
+// Show only the key field for the active provider on the setup screen.
+function syncSetupProviderUI(providerId) {
+  el.anthropicField.hidden = providerId !== "anthropic";
+  el.geminiField.hidden = providerId !== "gemini";
+  syncModelSelect(el.modelSelect, providerId);
+}
 
 function loadStoredKeysIntoSetup() {
+  const providerId = getProviderId();
+  el.providerSelect.value = providerId;
   el.anthropicInput.value = getKey(LS.anthropic);
+  el.geminiInput.value = getKey(LS.gemini);
   el.githubInput.value = getKey(LS.github);
-  el.modelSelect.value = getModel();
+  syncSetupProviderUI(providerId);
 }
 
 // ---- helpers ----
@@ -171,12 +263,16 @@ function showEmptyState() {
 
 // ---- load repo flow ----
 async function handleLoad(repoString) {
+  const providerId = el.providerSelect.value;
   const anthropicKey = el.anthropicInput.value.trim();
+  const geminiKey = el.geminiInput.value.trim();
   const githubToken = el.githubInput.value.trim();
   const model = el.modelSelect.value;
 
-  // persist keys/model as the user provides them
+  // persist provider/keys/model as the user provides them
+  setKey(LS.provider, providerId);
   setKey(LS.anthropic, anthropicKey);
+  setKey(LS.gemini, geminiKey);
   setKey(LS.github, githubToken);
   setKey(LS.model, model);
 
@@ -250,9 +346,10 @@ function exitChatView() {
 // ---- chat flow ----
 async function ask(question) {
   if (state.streaming) return;
-  const apiKey = getKey(LS.anthropic);
+  const provider = getProvider();
+  const apiKey = getKey(provider.keySlot);
   if (!apiKey) {
-    addMessage("assistant", "**No Anthropic API key set.** Open **Settings** (top right) and paste your key to start chatting.");
+    addMessage("assistant", provider.noKeyMessage);
     return;
   }
 
@@ -273,7 +370,7 @@ async function ask(question) {
   let firstChunk = true;
 
   try {
-    const full = await streamChat({
+    const full = await provider.streamChat({
       apiKey,
       model: getModel(),
       system: systemPrompt(),
@@ -294,7 +391,7 @@ async function ask(question) {
       // drop the unfinished turn so history stays valid
       state.history.pop();
     } else {
-      const msg = e instanceof AnthropicError ? e.message : `Error: ${e.message || e}`;
+      const msg = e instanceof provider.ErrorType ? e.message : `Error: ${e.message || e}`;
       body.innerHTML = `<p class="status error">${msg.replace(/</g, "&lt;")}</p>`;
       state.history.pop(); // remove the user turn we couldn't answer
     }
@@ -312,15 +409,26 @@ function setSendEnabled(enabled) {
 }
 
 // ---- settings ----
+function syncSettingsProviderUI(providerId) {
+  el.settingsAnthropicField.hidden = providerId !== "anthropic";
+  el.settingsGeminiField.hidden = providerId !== "gemini";
+  syncModelSelect(el.settingsModel, providerId);
+}
+
 function openSettings() {
+  const providerId = getProviderId();
+  el.settingsProvider.value = providerId;
   el.settingsAnthropic.value = getKey(LS.anthropic);
+  el.settingsGemini.value = getKey(LS.gemini);
   el.settingsGithub.value = getKey(LS.github);
-  el.settingsModel.value = getModel();
+  syncSettingsProviderUI(providerId);
   el.settingsDialog.showModal();
 }
 
 function saveSettings() {
+  setKey(LS.provider, el.settingsProvider.value);
   setKey(LS.anthropic, el.settingsAnthropic.value.trim());
+  setKey(LS.gemini, el.settingsGemini.value.trim());
   setKey(LS.github, el.settingsGithub.value.trim());
   setKey(LS.model, el.settingsModel.value);
 }
@@ -370,6 +478,15 @@ function init() {
 
   el.newRepoBtn.addEventListener("click", exitChatView);
 
+  // Switching provider toggles which key field + model list is shown.
+  el.providerSelect.addEventListener("change", () => {
+    setKey(LS.provider, el.providerSelect.value);
+    syncSetupProviderUI(el.providerSelect.value);
+  });
+  el.settingsProvider.addEventListener("change", () => {
+    syncSettingsProviderUI(el.settingsProvider.value);
+  });
+
   el.settingsBtn.addEventListener("click", openSettings);
   el.settingsSave.addEventListener("click", saveSettings);
   el.settingsDialog.addEventListener("close", () => {
@@ -378,8 +495,10 @@ function init() {
   });
   el.clearKeysBtn.addEventListener("click", () => {
     localStorage.removeItem(LS.anthropic);
+    localStorage.removeItem(LS.gemini);
     localStorage.removeItem(LS.github);
     el.settingsAnthropic.value = "";
+    el.settingsGemini.value = "";
     el.settingsGithub.value = "";
   });
 }
