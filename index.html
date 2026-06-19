@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RepoChat — chat with any GitHub repo</title>
+  <meta name="description" content="Chat with any public GitHub repository. Client-side, bring-your-own-key." />
+  <link rel="preconnect" href="https://api.anthropic.com" />
+  <link rel="preconnect" href="https://api.github.com" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">rc</span>
+      <span class="brand-name">RepoChat</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="repo-badge" class="repo-badge" hidden></span>
+      <button id="settings-btn" class="ghost-btn" type="button" aria-label="Settings">Settings</button>
+    </div>
+  </header>
+
+  <!-- Setup view: load a repo + configure keys -->
+  <main id="setup-view" class="setup">
+    <div class="setup-card">
+      <h1>Chat with any public GitHub repo</h1>
+      <p class="lede">
+        Paste a repo URL, add your own Anthropic API key, and ask questions about the
+        codebase. Everything runs in your browser — your key and the repo contents are
+        never sent to any server except GitHub and Anthropic directly.
+      </p>
+
+      <form id="load-form" class="load-form" autocomplete="off">
+        <label class="field">
+          <span class="field-label">GitHub repository URL or <code>owner/repo</code></span>
+          <input
+            id="repo-input"
+            type="text"
+            placeholder="https://github.com/sindresorhus/slugify"
+            spellcheck="false"
+            required
+          />
+        </label>
+
+        <details class="advanced">
+          <summary>API keys &amp; options</summary>
+          <div class="advanced-body">
+            <label class="field">
+              <span class="field-label">
+                Anthropic API key <span class="req">required to chat</span>
+              </span>
+              <input id="anthropic-input" type="password" placeholder="sk-ant-..." spellcheck="false" />
+              <span class="field-hint">
+                Stored only in your browser (localStorage). Sent directly to api.anthropic.com.
+              </span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">
+                GitHub token <span class="opt">optional</span>
+              </span>
+              <input id="github-input" type="password" placeholder="github_pat_... or ghp_..." spellcheck="false" />
+              <span class="field-hint">
+                Lifts the GitHub API rate limit from 60 to 5,000 requests/hour. A token with
+                no scopes (public read) is enough.
+              </span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">Model</span>
+              <select id="model-select">
+                <option value="claude-opus-4-8">Claude Opus 4.8 (most capable)</option>
+                <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (faster)</option>
+                <option value="claude-haiku-4-5">Claude Haiku 4.5 (cheapest)</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <button id="load-btn" class="primary-btn" type="submit">Load repository</button>
+        <p id="setup-status" class="status" role="status" aria-live="polite"></p>
+      </form>
+
+      <div class="examples">
+        <span class="examples-label">Try:</span>
+        <button class="chip" type="button" data-repo="sindresorhus/slugify">sindresorhus/slugify</button>
+        <button class="chip" type="button" data-repo="expressjs/express">expressjs/express</button>
+        <button class="chip" type="button" data-repo="pallets/flask">pallets/flask</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Chat view: shown once a repo is indexed -->
+  <main id="chat-view" class="chat" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-section">
+        <div class="sidebar-head">
+          <h2 id="repo-title">repo</h2>
+          <a id="repo-link" class="repo-link" target="_blank" rel="noopener">open on GitHub ↗</a>
+        </div>
+        <p id="repo-desc" class="repo-desc"></p>
+        <dl class="repo-meta">
+          <div><dt>Files indexed</dt><dd id="meta-files">—</dd></div>
+          <div><dt>Indexed size</dt><dd id="meta-size">—</dd></div>
+          <div><dt>Default branch</dt><dd id="meta-branch">—</dd></div>
+        </dl>
+        <button id="overview-btn" class="secondary-btn" type="button">Explain the architecture</button>
+        <button id="new-repo-btn" class="ghost-btn full" type="button">Load a different repo</button>
+      </div>
+
+      <div class="sidebar-section files-section">
+        <h3>Indexed files</h3>
+        <ul id="file-list" class="file-list"></ul>
+      </div>
+    </aside>
+
+    <section class="conversation">
+      <div id="messages" class="messages"></div>
+      <form id="chat-form" class="chat-form">
+        <textarea
+          id="chat-input"
+          class="chat-input"
+          rows="1"
+          placeholder="Ask about this repo — how it's structured, where X happens, how to run it…"
+        ></textarea>
+        <button id="send-btn" class="primary-btn send" type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Settings dialog -->
+  <dialog id="settings-dialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Settings</h2>
+      <label class="field">
+        <span class="field-label">Anthropic API key</span>
+        <input id="settings-anthropic" type="password" placeholder="sk-ant-..." spellcheck="false" />
+      </label>
+      <label class="field">
+        <span class="field-label">GitHub token <span class="opt">optional</span></span>
+        <input id="settings-github" type="password" placeholder="github_pat_... or ghp_..." spellcheck="false" />
+      </label>
+      <label class="field">
+        <span class="field-label">Model</span>
+        <select id="settings-model">
+          <option value="claude-opus-4-8">Claude Opus 4.8 (most capable)</option>
+          <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (faster)</option>
+          <option value="claude-haiku-4-5">Claude Haiku 4.5 (cheapest)</option>
+        </select>
+      </label>
+      <p class="dialog-note">
+        Keys live in this browser's localStorage and are sent only to the provider APIs.
+        Clear them anytime below.
+      </p>
+      <div class="dialog-actions">
+        <button id="clear-keys-btn" class="ghost-btn" type="button">Clear stored keys</button>
+        <div class="spacer"></div>
+        <button value="cancel" class="ghost-btn" type="submit">Cancel</button>
+        <button id="settings-save" value="save" class="primary-btn" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
